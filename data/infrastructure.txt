@@ -1,0 +1,12 @@
+All microservices are deployed on Kubernetes.
+
+The primary production region is Frankfurt.
+The disaster recovery region is Dublin.
+
+Services must maintain 99.95% availability.
+
+The maximum acceptable recovery time objective is 30 minutes.
+The recovery point objective is 5 minutes.
+
+Kafka is used for asynchronous communication between services.
+Failed events are redirected to a dead-letter topic.

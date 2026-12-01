@@ -1,0 +1,13 @@
+The Payment Service processes domestic and international transfers.
+
+Every payment request must include an idempotency key.
+Idempotency records are stored in Redis for 72 hours.
+
+Failed transactions are retried a maximum of three times
+with exponential backoff.
+
+Payments exceeding 50,000 EUR require manual approval.
+The approval workflow expires after 24 hours.
+
+Distributed transactions are managed using the Saga pattern.
+Failed transactions trigger compensating actions.

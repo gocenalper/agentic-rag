@@ -1,0 +1,11 @@
+All internal services communicate using mutual TLS.
+
+Access tokens expire after 15 minutes.
+Refresh tokens expire after 7 days.
+
+Sensitive customer information must be encrypted using AES-256.
+
+Authentication failures are logged in the Security Service.
+Five consecutive failed attempts trigger a 30-minute account lock.
+
+Security audit logs are retained for 365 days.
