@@ -1,92 +1,38 @@
-import os
+from langchain_core.output_parsers import StrOutputParser
 
-from dotenv import load_dotenv
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-from pathlib import Path
-from langchain_core.documents import Document
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_core.vectorstores import InMemoryVectorStore
-from langchain_core.prompts import ChatPromptTemplate
+from graph import build_graph
+from rag.chains import build_answer_chain, build_grader_chain
+from rag.config import load_settings
+from rag.ingestion import load_documents, split_documents
+from rag.models import build_chat_model, build_embeddings
+from rag.retrieval import build_retriever
+from rag.vector_store import build_vector_store
 
-load_dotenv()
 
-prompt = ChatPromptTemplate.from_messages([("system",
-    """
-    You are an enterprise knowledge assistant.
+def main() -> None:
+    settings = load_settings()
+    chat_model = build_chat_model(settings)
+    embeddings = build_embeddings(settings)
+    chunks = split_documents(load_documents("data"))
+    vector_store = build_vector_store(chunks, embeddings)
 
-Answer the question using only the provided context.
-If the context does not contain sufficient information,
-say that you do not know.
+    retriever = build_retriever(vector_store)
+    generation_chain = build_answer_chain(chat_model) | StrOutputParser()
+    grader_chain = build_grader_chain(chat_model)
+    graph = build_graph(retriever, generation_chain, grader_chain)
 
-Include the source document in your answer.
-
-Context:
-{context}
-    """),
-    ("human",)])
-
-llm = ChatOpenAI(
-    model=os.environ["LLM_MODEL"],
-    reasoning_effort="none",
-    timeout=30,
-    max_retries=2
-)
-
-embeddings = OpenAIEmbeddings(
-    model=os.environ["EMBEDDING_MODEL"]
-)
-
-def load_documents(directory: str) -> list[Document]:
-    return [
-        Document(
-            page_content=path.read_text(encoding="utf-8"),
-            metadata={"source": path.name},
-        )
-        for path in sorted(Path(directory).glob('*.txt'))
-    ]
-
-text_splitter = RecursiveCharacterTextSplitter(
-    chunk_size=200,
-    chunk_overlap=40,
-    add_start_index=True
-)
-
-documents = load_documents("data")
-
-chunks = text_splitter.split_documents(documents)
-
-vector_store = InMemoryVectorStore(embedding=embeddings)
-ids = vector_store.add_documents(documents=chunks)
-
-question = "How long are idempotency records stored?"
-
-results = vector_store.similarity_search_with_score(
-    query=question,
-    k=3,
-)
-
-retriever = vector_store.as_retriever(
-    search_type="similarity",
-    search_kwargs={"k":3},
-)
-
-documents = retriever.invoke(question)
-
-questions = [
-    "How long are idempotency records stored?",
-    "How many times are failed payments retried?",
-    "Where is the disaster recovery region?",
-    "What is the capital of Japan?",
-]
-
-for question in questions:
-    print(f"\nQuestion: {question}")
-
-    results = vector_store.similarity_search_with_score(
-        question, k=2
+    questions = (
+        "How long are idempotency records stored?",
+        "How many times are failed payments retried?",
+        "Where is the disaster recovery region?",
+        "What is the capital of Japan?",
     )
 
-    for doc, score in results:
-        print(f"[{score:.4f}] {doc.metadata['source']}")
-        print(doc.page_content)
+    for question in questions:
+        print(f"\nQuestion: {question}")
+        result = graph.invoke({"question": question})
+        print(f"Answer: {result['answer']}")
 
+
+if __name__ == "__main__":
+    main()

@@ -1,20 +1,20 @@
+from typing import Literal
+
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import Runnable
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
-from typing import Literal
 
-from state import RAGState
 from rag.schemas import DocumentGrade
+from rag.state import RAGState
 
 
 def build_graph(
     retriever: BaseRetriever,
     generation_chain: Runnable[dict[str, str], str],
-    grader_chain: Runnable[list[Document], DocumentGrade]
+    grader_chain: Runnable[dict[str, str], DocumentGrade],
 ) -> CompiledStateGraph[RAGState, None, RAGState, RAGState]:
-    
     def retrieve(state: RAGState) -> dict[str, list[Document]]:
         documents = retriever.invoke(state["question"])
 
@@ -33,31 +33,30 @@ def build_graph(
         })
 
         return {"answer": answer}
-    
-    def grade_documents(state: RAGState) -> dict[str, DocumentGrade]:
+
+    def grade_documents(state: RAGState) -> dict[str, list[Document]]:
         relevant_documents = []
 
         for document in state["documents"]:
             grade = grader_chain.invoke({
                 "question": state["question"],
-                "document": document
+                "document": document.page_content,
             })
-            
+
             if grade.relevant:
                 relevant_documents.append(document)
-            
+
         return {"documents": relevant_documents}
-    
+
     def route_after_grading(
         state: RAGState
     ) -> Literal["generate", "fallback"]:
-        
         if state["documents"]:
             return "generate"
-        
+
         return "fallback"
 
-    def fallback(state: RAGState) -> dict:
+    def fallback(state: RAGState) -> dict[str, str]:
         return {
             "answer": (
                 "I could not find sufficient information "
@@ -78,7 +77,7 @@ def build_graph(
         "grade_documents",
         route_after_grading,
     )
-    
+
     builder.add_edge("generate", END)
     builder.add_edge("fallback", END)
 

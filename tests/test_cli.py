@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
@@ -28,8 +28,39 @@ class CLITests(unittest.TestCase):
             "Where is the disaster recovery region?",
             "What is the capital of Japan?",
         ]
-        answers = ["First answer.", "Second answer.", "Third answer.", "I don't know."]
+        generated_answers = ["First answer.", "Second answer.", "Third answer."]
+        answers = [
+            *generated_answers,
+            "I could not find sufficient information in the knowledge base.",
+        ]
+        relevant_documents = dict(zip(questions[:3], ("a", "b", "c"), strict=True))
+        responses = dict(zip(questions[:3], generated_answers, strict=True))
+        grade_calls: list[tuple[str, str]] = []
+        answer_calls: list[tuple[str, str]] = []
         output = StringIO()
+
+        def respond(
+            _model: ChatOpenAI, messages: list[BaseMessage], **kwargs: object
+        ) -> ChatResult:
+            system, human = messages
+            if "response_format" in kwargs:
+                question_line, document = str(human.content).split("\n\nDocument:\n", 1)
+                question = question_line.removeprefix("Question: ")
+                grade_calls.append((question, document))
+                message = AIMessage(
+                    content="",
+                    additional_kwargs={
+                        "parsed": {
+                            "relevant": relevant_documents.get(question) == document,
+                            "reason": "Test fixture",
+                        }
+                    },
+                )
+            else:
+                question = str(human.content)
+                answer_calls.append((question, str(system.content)))
+                message = AIMessage(content=responses[question])
+            return ChatResult(generations=[ChatGeneration(message=message)])
 
         with TemporaryDirectory() as directory, chdir(directory):
             data = Path("data")
@@ -55,24 +86,22 @@ class CLITests(unittest.TestCase):
                     ChatOpenAI,
                     "_generate",
                     autospec=True,
-                    side_effect=[
-                        ChatResult(generations=[ChatGeneration(message=AIMessage(content=answer))])
-                        for answer in answers
-                    ],
-                ) as generate,
+                    side_effect=respond,
+                ),
                 redirect_stdout(output),
             ):
                 runpy.run_path(str(MAIN_PATH), run_name="__main__")
 
         embed_documents.assert_called_once_with(["a", "b", "c"])
         self.assertEqual([call.args[0] for call in embed_query.call_args_list], questions)
-        self.assertEqual(generate.call_count, len(questions))
-        for call, question in zip(generate.call_args_list, questions, strict=True):
-            system, human = call.args[1]
-            self.assertIn("Source: a.txt\na", system.content)
-            self.assertIn("Source: b.txt\nb", system.content)
-            self.assertIn("Source: c.txt\nc", system.content)
-            self.assertEqual(human.content, question)
+        self.assertEqual(
+            grade_calls, [(question, doc) for question in questions for doc in ("a", "b", "c")]
+        )
+        self.assertEqual([question for question, _ in answer_calls], questions[:3])
+        for question, context in answer_calls:
+            document = relevant_documents[question]
+            self.assertIn(f"Source: {document}.txt\n{document}", context)
+            self.assertEqual(context.count("Source: "), 1)
         self.assertEqual(
             output.getvalue(),
             "".join(
