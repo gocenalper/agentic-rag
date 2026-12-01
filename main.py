@@ -1,7 +1,7 @@
 from langchain_core.output_parsers import StrOutputParser
 
 from graph import build_graph
-from rag.chains import build_answer_chain, build_grader_chain
+from rag.chains import build_answer_chain, build_grader_chain, build_rewriter_chain
 from rag.config import load_settings
 from rag.ingestion import load_documents, split_documents
 from rag.models import build_chat_model, build_embeddings
@@ -19,7 +19,8 @@ def main() -> None:
     retriever = build_retriever(vector_store)
     generation_chain = build_answer_chain(chat_model) | StrOutputParser()
     grader_chain = build_grader_chain(chat_model)
-    graph = build_graph(retriever, generation_chain, grader_chain)
+    rewriter_chain = build_rewriter_chain(chat_model)
+    graph = build_graph(retriever, generation_chain, grader_chain, rewriter_chain)
 
     questions = (
         "How long are idempotency records stored?",

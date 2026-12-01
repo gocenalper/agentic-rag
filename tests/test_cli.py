@@ -33,9 +33,14 @@ class CLITests(unittest.TestCase):
             *generated_answers,
             "I could not find sufficient information in the knowledge base.",
         ]
-        relevant_documents = dict(zip(questions[:3], ("a", "b", "c"), strict=True))
+        relevant_documents = dict(zip(questions[:3], ("a", "b", "d"), strict=True))
+        rewritten_queries = {
+            questions[2]: "disaster recovery site location",
+            questions[3]: "Japan capital city",
+        }
         responses = dict(zip(questions[:3], generated_answers, strict=True))
         grade_calls: list[tuple[str, str]] = []
+        rewrite_calls: list[tuple[str, str]] = []
         answer_calls: list[tuple[str, str]] = []
         output = StringIO()
 
@@ -56,6 +61,12 @@ class CLITests(unittest.TestCase):
                         }
                     },
                 )
+            elif "search query optimization expert" in str(system.content):
+                question_line, query_line = str(human.content).splitlines()
+                question = question_line.removeprefix("Original question: ")
+                previous_query = query_line.strip().removeprefix("Previous search query: ")
+                rewrite_calls.append((question, previous_query))
+                message = AIMessage(content=f"  {rewritten_queries[question]}  ")
             else:
                 question = str(human.content)
                 answer_calls.append((question, str(system.content)))
@@ -65,7 +76,7 @@ class CLITests(unittest.TestCase):
         with TemporaryDirectory() as directory, chdir(directory):
             data = Path("data")
             data.mkdir()
-            for name in ("a", "b", "c"):
+            for name in ("a", "b", "c", "d"):
                 (data / f"{name}.txt").write_text(name, encoding="utf-8")
 
             with (
@@ -77,10 +88,14 @@ class CLITests(unittest.TestCase):
                 patch.object(
                     OpenAIEmbeddings,
                     "embed_documents",
-                    return_value=[[1.0, 0.0], [0.6, 0.8], [0.0, 1.0]],
+                    return_value=[[1.0, 0.0], [0.8, 0.6], [0.6, 0.8], [0.0, 1.0]],
                 ) as embed_documents,
                 patch.object(
-                    OpenAIEmbeddings, "embed_query", return_value=[1.0, 0.0]
+                    OpenAIEmbeddings,
+                    "embed_query",
+                    side_effect=lambda query: (
+                        [0.0, 1.0] if query == rewritten_queries[questions[2]] else [1.0, 0.0]
+                    ),
                 ) as embed_query,
                 patch.object(
                     ChatOpenAI,
@@ -92,10 +107,22 @@ class CLITests(unittest.TestCase):
             ):
                 runpy.run_path(str(MAIN_PATH), run_name="__main__")
 
-        embed_documents.assert_called_once_with(["a", "b", "c"])
-        self.assertEqual([call.args[0] for call in embed_query.call_args_list], questions)
+        embed_documents.assert_called_once_with(["a", "b", "c", "d"])
         self.assertEqual(
-            grade_calls, [(question, doc) for question in questions for doc in ("a", "b", "c")]
+            [call.args[0] for call in embed_query.call_args_list],
+            [*questions[:3], rewritten_queries[questions[2]], questions[3], rewritten_queries[questions[3]]],
+        )
+        self.assertEqual(rewrite_calls, [(question, question) for question in questions[2:]])
+        retrieval_passes = [
+            (questions[0], "abc"),
+            (questions[1], "abc"),
+            (questions[2], "abc"),
+            (questions[2], "dcb"),
+            (questions[3], "abc"),
+            (questions[3], "abc"),
+        ]
+        self.assertEqual(
+            grade_calls, [(question, doc) for question, docs in retrieval_passes for doc in docs]
         )
         self.assertEqual([question for question, _ in answer_calls], questions[:3])
         for question, context in answer_calls:

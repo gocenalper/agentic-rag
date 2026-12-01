@@ -4,7 +4,7 @@
 
 Python 3.12+ · LangChain · LangGraph · OpenAI · uv
 
-The CLI runs four example questions against a sample knowledge base covering payments, security, and infrastructure. The graph grades the retrieved passages and uses the relevant ones to answer with sources. If no passages are relevant, the graph returns a fixed insufficient-information response.
+The CLI runs four example questions against a sample knowledge base covering payments, security, and infrastructure. The graph grades the retrieved passages and uses the relevant ones to answer with sources. When the first search finds no relevant passages, it attempts one query rewrite and searches again if the query changes. If no relevant passages are found, it returns a fixed insufficient-information response.
 
 ## How a question flows through the graph
 
@@ -16,14 +16,18 @@ flowchart TD
     R --> G["Grade each passage for relevance"]
     G --> K{"Any relevant passages?"}
     K -->|Yes| A["Generate an answer with sources"]
-    K -->|No| F["Return insufficient information"]
+    K -->|No| T{"First search?"}
+    T -->|Yes| W["Rewrite search query"]
+    W -->|New query| R
+    W -->|Blank or unchanged| F["Return insufficient information"]
+    T -->|No| F
 
     classDef retrieval fill:#0c4a6e,stroke:#38bdf8,color:#ffffff;
     classDef decision fill:#4c1d95,stroke:#a78bfa,color:#ffffff;
     classDef answer fill:#14532d,stroke:#4ade80,color:#ffffff;
     classDef fallback fill:#78350f,stroke:#fbbf24,color:#ffffff;
-    class IDX,R retrieval;
-    class G,K decision;
+    class IDX,R,W retrieval;
+    class G,K,T decision;
     class A answer;
     class F fallback;
 ```
@@ -62,9 +66,9 @@ Answer: Idempotency records are stored in Redis for 72 hours. Source: payments.t
 | Path | Responsibility |
 | --- | --- |
 | [`main.py`](main.py) | Builds the dependencies and runs the four CLI examples |
-| [`graph.py`](graph.py) | Retrieves, grades, and routes each question to generation or fallback |
+| [`graph.py`](graph.py) | Retrieves, grades, and routes to generation, one search retry, or fallback |
 | [`rag/ingestion.py`](rag/ingestion.py), [`rag/vector_store.py`](rag/vector_store.py), [`rag/retrieval.py`](rag/retrieval.py) | Load, chunk, index, and retrieve documents |
-| [`rag/chains.py`](rag/chains.py), [`rag/prompts.py`](rag/prompts.py) | Define the answer and relevance-grading chains |
+| [`rag/chains.py`](rag/chains.py), [`rag/prompts.py`](rag/prompts.py) | Define the answer, relevance-grading, and query-rewriting chains |
 | [`rag/state.py`](rag/state.py), [`rag/schemas.py`](rag/schemas.py) | Define the graph state and structured relevance decision |
 
 ## Tests
@@ -73,4 +77,4 @@ Answer: Idempotency records are stored in Redis for 72 hours. Source: payments.t
 uv run --locked python -m unittest discover -v
 ```
 
-The tests run offline. The CLI test exercises both routes and checks that only relevant passages reach the answer prompt, with their source filenames intact.
+The tests run offline. They cover first-pass answers, recovery after rewriting, fallback after a failed retry, and skipping a second search when the rewrite is blank or unchanged. The answer prompt uses the original question and includes only relevant passages with their source filenames.

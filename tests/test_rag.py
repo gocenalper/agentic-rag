@@ -8,6 +8,7 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableLambda
 
 
 class FixedEmbeddings(Embeddings):
@@ -102,3 +103,30 @@ class RAGTests(unittest.TestCase):
         self.assertIn(inputs["context"], system.content)
         self.assertEqual(human.content, inputs["question"])
         self.assertEqual(chain.invoke(inputs).content, "72 hours. Source: payments.txt")
+
+    def test_blank_or_unchanged_rewrite_skips_second_search(self) -> None:
+        from graph import build_graph
+        from rag.retrieval import build_retriever
+        from rag.schemas import DocumentGrade
+        from rag.vector_store import build_vector_store
+
+        question = "Missing policy?"
+        embeddings = FixedEmbeddings()
+        store = build_vector_store([Document(page_content="a")], embeddings)
+        retriever = build_retriever(store)
+        grader = RunnableLambda(lambda _: DocumentGrade(relevant=False, reason="Unrelated"))
+        generator = RunnableLambda(lambda _: self.fail("Unexpected answer generation"))
+
+        for rewrite in ("  ", "  MISSING POLICY?  "):
+            with self.subTest(rewrite=rewrite):
+                rewriter = RunnableLambda(lambda _: rewrite)
+                graph = build_graph(retriever, generator, grader, rewriter)
+                with patch.object(embeddings, "embed_query", wraps=embeddings.embed_query) as search:
+                    result = graph.invoke({"question": question})
+
+                search.assert_called_once_with(question)
+                self.assertEqual(result["documents"], [])
+                self.assertEqual(
+                    result["answer"],
+                    "I could not find sufficient information in the knowledge base.",
+                )
